@@ -1,0 +1,25 @@
+services:
+  db:
+    image: postgres:16
+    container_name: axum_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: axum_user
+      POSTGRES_PASSWORD: axum_pass
+      POSTGRES_DB: axum_db
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  app:
+    build: .
+    container_name: axum_app
+    restart: unless-stopped
+    depends_on:
+      - db
+    environment:
+      DATABASE_URL: postgres://axum_user:axum_pass@db:5432/axum_db
+    ports:
+      - "3000:3000"
+
+volumes:
+  pgdata:
