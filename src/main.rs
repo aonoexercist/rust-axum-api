@@ -12,6 +12,8 @@ use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 use routes::users::{CreateUser, UpdateUser, UserResponse};
 use routes::students::{CreateStudent, UpdateStudent, StudentResponse};
+use tower_cookies::CookieManagerLayer;
+use axum::middleware;
 
 use config::Config;
 
@@ -64,13 +66,23 @@ async fn main() {
         config: Arc::new(config),
     };
 
-    let app = Router::new()
+    let protected_routes = Router::new()
         .route("/users", get(routes::users::get_users).post(routes::users::create_user))
         .route("/users/:id", get(routes::users::get_user).put(routes::users::update_user).delete(routes::users::delete_user))
         .route("/students", get(routes::students::get_students).post(routes::students::create_student))
         .route("/students/:id", get(routes::students::get_student).put(routes::students::update_student).delete(routes::students::delete_student))
-        .route("/auth/google/verify", post(routes::auth_routes::verify_google_token))
+        .route_layer(middleware::from_fn_with_state(state.clone(), auth::middleware::require_auth));
+
+    let public_routes = Router::new()
+        .route("/auth/google/verify", post(routes::auth_routes::verify_google_token));
+
+
+
+    let app = Router::new()
+        .merge(protected_routes)
+        .merge(public_routes)
         .merge(SwaggerUi::new("/swagger-ui").url("/api-docs/openapi.json", ApiDoc::openapi()))
+        .layer(CookieManagerLayer::new())
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await.unwrap();
