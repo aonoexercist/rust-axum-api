@@ -18,6 +18,8 @@ services:
     restart: unless-stopped
     depends_on:
       - db
+    env_file:
+      - .env
     environment:
       DATABASE_URL: postgres://axum_user:axum_pass@db:5432/axum_db
     ports:
