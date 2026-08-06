@@ -18,3 +18,4 @@ jsonwebtoken = "9"
 uuid = { version = "1", features = ["v4"] }
 time = "0.3"
 async-trait = "0.1"
+tower-cookies = "0.10"
