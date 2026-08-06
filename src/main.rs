@@ -1,175 +1,77 @@
-use axum::{
-    extract::{Path, State},
-    http::StatusCode,
-    routing::{get},
-    Json, Router,
-};
-use serde::{Deserialize, Serialize};
-use sqlx::{postgres::PgPoolOptions, PgPool};
-use utoipa::ToSchema;
+mod config;
+mod db;
+mod error;
+mod entities;
+mod auth;
+mod routes;
+
+use axum::{routing::{get, post}, Router};
+use sea_orm::DatabaseConnection;
+use std::sync::Arc;
 use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
+use routes::users::{CreateUser, UpdateUser, UserResponse};
+use routes::students::{CreateStudent, UpdateStudent, StudentResponse};
 
-#[derive(Serialize, sqlx::FromRow, ToSchema)]
-struct User {
-    id: i32,
-    name: String,
+use config::Config;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub db: DatabaseConnection,
+    pub config: Arc<Config>,
 }
 
-#[derive(Deserialize, ToSchema)]
-struct CreateUser {
-    name: String,
-}
-
-#[derive(Deserialize, ToSchema)]
-struct UpdateUser {
-    name: String,
-}
-
-// CREATE
-#[utoipa::path(
-    post,
-    path = "/users",
-    request_body = CreateUser,
-    responses(
-        (status = 200, description = "User created", body = User)
-    )
-)]
-async fn create_user(
-    State(pool): State<PgPool>,
-    Json(payload): Json<CreateUser>,
-) -> Result<Json<User>, StatusCode> {
-    let user = sqlx::query_as!(
-        User,
-        "INSERT INTO users (name) VALUES ($1) RETURNING id, name",
-        payload.name
-    )
-    .fetch_one(&pool)
-    .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    Ok(Json(user))
-}
-
-// READ (list)
-#[utoipa::path(
-    get,
-    path = "/users",
-    responses(
-        (status = 200, description = "List all users", body = [User])
-    )
-)]
-async fn get_users(State(pool): State<PgPool>) -> Result<Json<Vec<User>>, StatusCode> {
-    let users = sqlx::query_as!(User, "SELECT id, name FROM users ORDER BY id")
-        .fetch_all(&pool)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    Ok(Json(users))
-}
-
-// READ (single)
-#[utoipa::path(
-    get,
-    path = "/users/{id}",
-    params(("id" = i32, Path, description = "User ID")),
-    responses(
-        (status = 200, description = "User found", body = User),
-        (status = 404, description = "User not found")
-    )
-)]
-async fn get_user(
-    State(pool): State<PgPool>,
-    Path(id): Path<i32>,
-) -> Result<Json<User>, StatusCode> {
-    let user = sqlx::query_as!(User, "SELECT id, name FROM users WHERE id = $1", id)
-        .fetch_optional(&pool)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .ok_or(StatusCode::NOT_FOUND)?;
-
-    Ok(Json(user))
-}
-
-// UPDATE
-#[utoipa::path(
-    put,
-    path = "/users/{id}",
-    params(("id" = i32, Path, description = "User ID")),
-    request_body = UpdateUser,
-    responses(
-        (status = 200, description = "User updated", body = User),
-        (status = 404, description = "User not found")
-    )
-)]
-async fn update_user(
-    State(pool): State<PgPool>,
-    Path(id): Path<i32>,
-    Json(payload): Json<UpdateUser>,
-) -> Result<Json<User>, StatusCode> {
-    let user = sqlx::query_as!(
-        User,
-        "UPDATE users SET name = $1 WHERE id = $2 RETURNING id, name",
-        payload.name,
-        id
-    )
-    .fetch_optional(&pool)
-    .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-    .ok_or(StatusCode::NOT_FOUND)?;
-
-    Ok(Json(user))
-}
-
-// DELETE
-#[utoipa::path(
-    delete,
-    path = "/users/{id}",
-    params(("id" = i32, Path, description = "User ID")),
-    responses(
-        (status = 204, description = "User deleted"),
-        (status = 404, description = "User not found")
-    )
-)]
-async fn delete_user(
-    State(pool): State<PgPool>,
-    Path(id): Path<i32>,
-) -> Result<StatusCode, StatusCode> {
-    let result = sqlx::query!("DELETE FROM users WHERE id = $1", id)
-        .execute(&pool)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    if result.rows_affected() == 0 {
-        return Err(StatusCode::NOT_FOUND);
+// Implement FromRef so individual State<T> extractors can pull sub-fields out of AppState
+impl axum::extract::FromRef<AppState> for DatabaseConnection {
+    fn from_ref(state: &AppState) -> Self {
+        state.db.clone()
     }
-
-    Ok(StatusCode::NO_CONTENT)
+}
+impl axum::extract::FromRef<AppState> for Arc<Config> {
+    fn from_ref(state: &AppState) -> Self {
+        state.config.clone()
+    }
 }
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(create_user, get_users, get_user, update_user, delete_user),
-    components(schemas(User, CreateUser, UpdateUser))
+    paths(
+        routes::users::get_users,
+        routes::users::get_user,
+        routes::users::create_user,
+        routes::users::update_user,
+        routes::users::delete_user,
+        routes::students::get_students,
+        routes::students::get_student,
+        routes::students::create_student,
+        routes::students::update_student,
+        routes::students::delete_student,
+    ),
+    components(schemas(
+        CreateUser, UpdateUser, UserResponse,
+        CreateStudent, UpdateStudent, StudentResponse
+    ))
 )]
 struct ApiDoc;
 
 #[tokio::main]
 async fn main() {
-    dotenvy::dotenv().ok();
-    let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL not set");
+    let config = Config::from_env();
+    let db = db::init_db(&config.database_url).await;
 
-    let pool = PgPoolOptions::new()
-        .max_connections(5)
-        .connect(&database_url)
-        .await
-        .expect("Failed to connect to Postgres");
+    let state = AppState {
+        db,
+        config: Arc::new(config),
+    };
 
     let app = Router::new()
-        .route("/users", get(get_users).post(create_user))
-        .route("/users/:id", get(get_user).put(update_user).delete(delete_user))
+        .route("/users", get(routes::users::get_users).post(routes::users::create_user))
+        .route("/users/:id", get(routes::users::get_user).put(routes::users::update_user).delete(routes::users::delete_user))
+        .route("/students", get(routes::students::get_students).post(routes::students::create_student))
+        .route("/students/:id", get(routes::students::get_student).put(routes::students::update_student).delete(routes::students::delete_student))
+        .route("/auth/google/verify", post(routes::auth_routes::verify_google_token))
         .merge(SwaggerUi::new("/swagger-ui").url("/api-docs/openapi.json", ApiDoc::openapi()))
-        .with_state(pool);
+        .with_state(state);
 
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await.unwrap();
     println!("Listening on http://localhost:3000");
