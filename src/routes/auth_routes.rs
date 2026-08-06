@@ -5,7 +5,7 @@ use serde::Deserialize;
 use std::sync::Arc;
 
 use crate::{
-    auth::{google::GoogleTokenVerifier, session::create_jwt},
+    auth::{google::GoogleTokenVerifier, session::create_jwt, session::verify_jwt},
     entities::{prelude::Users, users, users::Column},
     error::AppError,
     config::Config,
@@ -59,4 +59,43 @@ pub async fn verify_google_token(
     cookies.add(cookie);
 
     Ok(Json(serde_json::json!({ "message": "Logged in successfully" })))
+}
+
+
+pub async fn logout(cookies: Cookies) -> impl IntoResponse {
+    let mut cookie = Cookie::new("auth_token", "");
+    cookie.set_path("/");
+    cookie.set_http_only(true);
+    cookie.set_max_age(tower_cookies::cookie::time::Duration::seconds(0));
+
+    cookies.add(cookie);
+
+    Json(serde_json::json!({ "message": "Logged out successfully" }))
+}
+
+pub async fn get_session(
+    State(config): State<Arc<Config>>,
+    State(db): State<DatabaseConnection>,
+    cookies: Cookies,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let token = cookies
+        .get("auth_token")
+        .map(|c| c.value().to_string())
+        .ok_or(AppError::Unauthorized)?;
+
+    let claims = verify_jwt(&config.jwt_secret, &token)
+        .map_err(|_| AppError::Unauthorized)?;
+
+    let user_id: i32 = claims.sub.parse().map_err(|_| AppError::Unauthorized)?;
+
+    let user = Users::find_by_id(user_id)
+        .one(&db)
+        .await?
+        .ok_or(AppError::Unauthorized)?;
+
+    Ok(Json(serde_json::json!({
+        "id": user.id,
+        "name": user.name,
+        "email": user.email,
+    })))
 }
