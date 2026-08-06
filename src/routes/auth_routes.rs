@@ -2,6 +2,7 @@ use axum::{extract::State, response::IntoResponse, Json};
 use tower_cookies::{Cookie, Cookies};
 use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set};
 use serde::Deserialize;
+use utoipa::ToSchema;
 use std::sync::Arc;
 
 use crate::{
@@ -11,11 +12,20 @@ use crate::{
     config::Config,
 };
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 pub struct GoogleIdTokenPayload {
     pub id_token: String,
 }
 
+#[utoipa::path(
+    post,
+    path = "/auth/google/verify",
+    request_body = GoogleIdTokenPayload,
+    responses(
+        (status = 200, description = "Login successful, sets auth cookie"),
+        (status = 401, description = "Invalid Google token")
+    )
+)]
 pub async fn verify_google_token(
     State(config): State<Arc<Config>>,
     State(db): State<DatabaseConnection>,
@@ -62,6 +72,13 @@ pub async fn verify_google_token(
 }
 
 
+#[utoipa::path(
+    post,
+    path = "/auth/logout",
+    responses(
+        (status = 200, description = "Logged out successfully")
+    )
+)]
 pub async fn logout(cookies: Cookies) -> impl IntoResponse {
     let mut cookie = Cookie::new("auth_token", "");
     cookie.set_path("/");
@@ -73,6 +90,14 @@ pub async fn logout(cookies: Cookies) -> impl IntoResponse {
     Json(serde_json::json!({ "message": "Logged out successfully" }))
 }
 
+#[utoipa::path(
+    get,
+    path = "/auth/session",
+    responses(
+        (status = 200, description = "Current logged-in user"),
+        (status = 401, description = "Not authenticated")
+    )
+)]
 pub async fn get_session(
     State(config): State<Arc<Config>>,
     State(db): State<DatabaseConnection>,
