@@ -74,7 +74,9 @@ async fn main() {
         .route_layer(middleware::from_fn_with_state(state.clone(), auth::middleware::require_auth));
 
     let public_routes = Router::new()
-        .route("/auth/google/verify", post(routes::auth_routes::verify_google_token));
+        .route("/auth/google/verify", post(routes::auth_routes::verify_google_token))
+        .route("/auth/logout", post(routes::auth_routes::logout))
+        .route("/auth/session", get(routes::auth_routes::get_session));
 
 
 
